@@ -32,6 +32,10 @@ dependencies = [
     # cbor2 version, so armv7 always builds from sdist, and the build image (see the
     # greenlet/armv7 patchelf step in the Dockerfile) has a C toolchain but no Rust one.
     "cbor2>=5.9,<6",
+    # Server-side DYMO labels: reportlab writes an exact physical-size PDF and
+    # qrcode renders the phone-scannable link embedded in each page.
+    "reportlab~=4.4",
+    "qrcode[pil]~=8.2",
 ]
 requires-python = ">=3.10,<3.15"
 

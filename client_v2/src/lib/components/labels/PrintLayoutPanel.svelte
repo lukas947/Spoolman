@@ -12,8 +12,16 @@
 	import { spoolSource } from '$lib/api/spoolSource';
 	import { searchAll } from '$lib/api/search';
 	import { isAbortError } from '$lib/api/http';
+	import {
+		getDymoConfig,
+		newDymoRequestToken,
+		sendDymoBatch,
+		type DymoConfig,
+		type DymoPrintResult
+	} from '$lib/api/dymo';
 	import { inventory } from '$lib/stores/inventory.svelte';
 	import { settings } from '$lib/stores/settings.svelte';
+	import { toasts } from '$lib/stores/toasts.svelte';
 	import type { Spool, Filament } from '$lib/types';
 	import * as m from '$lib/paraglide/messages';
 
@@ -40,6 +48,21 @@
 	let searching = $state(false);
 	let printing = $state(false);
 	let saving = $state(false);
+	let dymoConfig = $state<DymoConfig | null>(null);
+	let dymoConfigError = $state('');
+	let dymoSending = $state(false);
+	let dymoToken = $state<string | null>(null);
+	let dymoReprintOf = $state<string | null>(null);
+	let dymoResult = $state<DymoPrintResult | null>(null);
+	let dymoError = $state('');
+
+	$effect(() => {
+		void getDymoConfig()
+			.then((value) => (dymoConfig = value))
+			.catch((error: unknown) => {
+				dymoConfigError = error instanceof Error ? error.message : String(error);
+			});
+	});
 
 	// The full inventory can be thousands of spools or filaments, so loading it all
 	// up front was an extremely heavy query. Instead the list shows one page at a time and
@@ -317,6 +340,33 @@
 
 	// Preview caption: the id of the first selected subject, labelled by kind.
 	const previewId = $derived(kind === 'filament' ? bindings[0]?.filament?.id : bindings[0]?.spool?.id);
+	const dymoIds = $derived(
+		bindings
+			.map((binding) => Number(kind === 'filament' ? binding.filament?.id : binding.spool?.id))
+			.filter((id) => Number.isInteger(id) && id > 0)
+	);
+	const dymoSignature = $derived(`${kind}:${dymoIds.join(',')}`);
+	let previousDymoSignature = $state('');
+	$effect(() => {
+		if (dymoSignature === previousDymoSignature) return;
+		previousDymoSignature = dymoSignature;
+		dymoToken = null;
+		dymoReprintOf = null;
+		dymoResult = null;
+		dymoError = '';
+	});
+
+	const dymoPreview = $derived.by(() => {
+		const binding = bindings[0];
+		const filament = binding?.filament;
+		const vendor = filament ? inventory.vendorById(filament.vendorId) : undefined;
+		return {
+			id: kind === 'filament' ? `FILAMENT #${filament?.id ?? ''}` : `#${binding?.spool?.id ?? ''}`,
+			title: [vendor?.name, filament?.name].filter(Boolean).join(' · '),
+			material: filament?.material ?? '',
+			color: filament?.colors[0] ?? '#ffffff'
+		};
+	});
 
 	const grid = $derived(sheetGrid(layout, design.label));
 
@@ -334,6 +384,45 @@
 			console.error('Print failed', e);
 		} finally {
 			printing = false;
+		}
+	}
+
+	async function doDymo(reprint: boolean) {
+		if (dymoIds.length === 0 || !dymoConfig?.enabled) return;
+		if (dymoIds.length > dymoConfig.batch_limit) {
+			dymoError = m['labels.dymoLimit']({ limit: dymoConfig.batch_limit });
+			return;
+		}
+		// Keep the token across a network failure so retrying cannot produce a
+		// second physical job. Reprint is deliberately the only path to a new token.
+		if (reprint) {
+			dymoReprintOf = dymoToken;
+			dymoToken = newDymoRequestToken();
+		} else if (!dymoToken) {
+			dymoToken = newDymoRequestToken();
+			dymoReprintOf = null;
+		}
+		dymoSending = true;
+		dymoError = '';
+		try {
+			dymoResult = await sendDymoBatch(kind, dymoIds, dymoToken, dymoReprintOf);
+			dymoReprintOf = null;
+			if (dymoResult.status === 'accepted') {
+				toasts.success(m['labels.dymoAccepted']({ count: dymoResult.count }));
+			} else if (dymoResult.status === 'uncertain') {
+				toasts.info(m['labels.dymoUncertain']());
+			} else {
+				toasts.error(m['labels.dymoFailed']());
+			}
+		} catch (error) {
+			// A transport failure can happen after CUPS accepted the job. Keep
+			// this token/reprint link, hide the stale prior result, and let the
+			// next click reconcile the exact same request without resubmitting.
+			dymoResult = null;
+			dymoError = error instanceof Error ? error.message : String(error);
+			toasts.error(m['labels.dymoFailed']());
+		} finally {
+			dymoSending = false;
 		}
 	}
 
@@ -741,6 +830,64 @@
 			{/if}
 		</div>
 	</div>
+
+	<div class="dymo-panel">
+		<div class="col-head"><span>{m['labels.dymoTitle']()}</span></div>
+		{#if dymoConfig}
+			<div class="dymo-meta">
+				{dymoConfig.preset_description} · {dymoConfig.width_mm} × {dymoConfig.height_mm} mm ·
+				{dymoConfig.media}
+			</div>
+			<div class="dymo-meta">{m['labels.dymoQueue']()}: {dymoConfig.queue_status}</div>
+			{#if bindings.length > 0}
+				<div class="dymo-preview" style:aspect-ratio={`${dymoConfig.width_mm} / ${dymoConfig.height_mm}`}>
+					<div class="dymo-copy">
+						<strong>{dymoPreview.id}</strong>
+						<span>{dymoPreview.title}</span>
+						<small>{dymoPreview.material}</small>
+						<i style:background={dymoPreview.color}></i>
+					</div>
+					<div class="dymo-qr" aria-hidden="true">QR</div>
+				</div>
+				<div class="dymo-order">
+					<strong>{m['labels.dymoOrder']({ count: dymoIds.length })}</strong>
+					<ol>
+						{#each dymoIds as id (id)}<li>#{id}</li>{/each}
+					</ol>
+				</div>
+			{/if}
+			{#if dymoResult}
+				<div class:warn={dymoResult.status !== 'accepted'} class="dymo-result" role="status">
+					{dymoResult.status} · {dymoResult.count} · {dymoResult.ipp_job_id ?? 'no IPP job id'}
+					{#if dymoResult.error}<br />{dymoResult.error}{/if}
+				</div>
+			{/if}
+			{#if dymoError}<div class="warn" role="alert">{dymoError}</div>{/if}
+			<div class="dymo-actions">
+				{#if dymoResult}
+					<Button
+						variant="outline"
+						onclick={() => doDymo(true)}
+						disabled={!dymoConfig.enabled || dymoSending || dymoIds.length === 0}
+					>
+						{dymoSending ? m['labels.sendingDymo']() : m['labels.reprintDymo']()}
+					</Button>
+				{:else}
+					<Button
+						onclick={() => doDymo(false)}
+						disabled={!dymoConfig.enabled || dymoSending || dymoIds.length === 0}
+					>
+						{dymoSending ? m['labels.sendingDymo']() : m['labels.sendDymo']()}
+					</Button>
+				{/if}
+			</div>
+			{#if !dymoConfig.enabled}<div class="muted">{m['labels.dymoUnavailable']()}</div>{/if}
+		{:else if dymoConfigError}
+			<div class="warn">{dymoConfigError}</div>
+		{:else}
+			<div class="muted">{m.loading()}…</div>
+		{/if}
+	</div>
 </div>
 
 <style>
@@ -748,6 +895,91 @@
 		display: grid;
 		grid-template-columns: 1fr 1fr 1fr;
 		gap: 20px;
+	}
+	.dymo-panel {
+		grid-column: 1 / -1;
+		border: 1px solid var(--border);
+		border-radius: 9px;
+		padding: 14px;
+		background: var(--surface);
+	}
+	.dymo-meta {
+		font-size: 11.5px;
+		color: var(--text-dim);
+		margin: 4px 0;
+	}
+	.dymo-preview {
+		width: min(100%, 520px);
+		margin: 12px 0;
+		border: 1px solid #bbb;
+		background: white;
+		color: #111;
+		display: flex;
+		padding: 2.5%;
+		box-sizing: border-box;
+		gap: 2%;
+	}
+	.dymo-copy {
+		min-width: 0;
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		overflow: hidden;
+	}
+	.dymo-copy strong {
+		font-size: clamp(18px, 4vw, 34px);
+		line-height: 1;
+	}
+	.dymo-copy span,
+	.dymo-copy small {
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.dymo-copy i {
+		display: block;
+		height: 18%;
+		border: 1px solid #555;
+		border-radius: 3px;
+	}
+	.dymo-qr {
+		aspect-ratio: 1;
+		height: 100%;
+		max-width: 28%;
+		border: 6px solid white;
+		outline: 1px dashed #777;
+		display: grid;
+		place-items: center;
+		font-weight: 700;
+		background: repeating-conic-gradient(#111 0 25%, #fff 0 50%) 0 / 8px 8px;
+		color: white;
+		text-shadow: 0 1px 2px black;
+	}
+	.dymo-order {
+		font-size: 12px;
+		margin: 10px 0;
+	}
+	.dymo-order ol {
+		display: flex;
+		gap: 6px 20px;
+		flex-wrap: wrap;
+		margin: 6px 0;
+		padding-left: 24px;
+		max-height: 100px;
+		overflow: auto;
+	}
+	.dymo-result {
+		font-size: 12px;
+		padding: 8px;
+		margin: 8px 0;
+		border-radius: 6px;
+		background: var(--accent-wash);
+	}
+	.dymo-actions {
+		display: flex;
+		gap: 8px;
+		margin-top: 10px;
 	}
 	/* Spool list keeps a full column; layout + preview share the second one… */
 	@media (max-width: 860px) {

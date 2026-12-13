@@ -64,6 +64,9 @@ LABEL org.opencontainers.image.licenses=MIT
 
 # Install gosu for privilege dropping
 RUN apt-get update && apt-get install -y \
+    cups-client \
+    cups-ipp-utils \
+    fonts-dejavu-core \
     gosu \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
