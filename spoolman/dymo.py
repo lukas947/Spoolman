@@ -286,12 +286,12 @@ def _draw_page(canvas: Canvas, record: LabelRecord, config: DymoConfig, width_mm
     width = width_mm * mm
     height = height_mm * mm
     compact = width_mm < _COMPACT_WIDTH_MM
-    margin = 2.2 * mm
-    # The 99010 PPD imageable area leaves 16.56 pt (5.84 mm) at the feed edge.
-    # In the driver's native portrait orientation this is the logical right edge.
-    feed_margin = 6 * mm if not compact else margin
+    # Leave extra clearance on the left after the physical 99010 test clipped
+    # the first characters. Keep the existing clearance around the QR code.
+    margin = (2.2 if compact else 8) * mm
+    right_margin = (2.2 if compact else 6) * mm
     qr_size = (20 if compact else 23) * mm
-    qr_x = width - feed_margin - qr_size
+    qr_x = width - right_margin - qr_size
     qr_y = (height - qr_size) / 2
     text_right = qr_x - 2 * mm
     available = text_right - margin
