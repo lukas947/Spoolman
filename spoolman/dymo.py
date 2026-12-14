@@ -18,9 +18,8 @@ from typing import Literal
 from urllib.parse import unquote, urlparse
 
 import qrcode
-from reportlab.lib.colors import HexColor, black, white
+from reportlab.lib.colors import black
 from reportlab.lib.units import mm
-from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
@@ -122,7 +121,7 @@ class LabelRecord:
     vendor: str
     name: str
     material: str
-    color: str
+    metadata: str = ""
 
 
 @dataclass
@@ -287,27 +286,28 @@ def _draw_page(canvas: Canvas, record: LabelRecord, config: DymoConfig, width_mm
     height = height_mm * mm
     compact = width_mm < _COMPACT_WIDTH_MM
     # Leave extra clearance on the left after the physical 99010 test clipped
-    # the first characters. Keep the existing clearance around the QR code.
+    # the first characters.
     margin = (2.2 if compact else 8) * mm
-    right_margin = (2.2 if compact else 6) * mm
     qr_size = (20 if compact else 23) * mm
-    qr_x = width - right_margin - qr_size
+    qr_x = width - 2.2 * mm - qr_size
     qr_y = (height - qr_size) / 2
-    text_right = qr_x - 2 * mm
-    available = text_right - margin
+    available = qr_x - 2 * mm - margin
 
-    canvas.setFillColor(white)
-    canvas.rect(0, 0, width, height, fill=1, stroke=0)
-
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H, box_size=8, border=4)
+    # Draw square modules directly in the PDF, including the four-module quiet
+    # zone in the matrix dimensions. CUPS rasterizes the page once for the head.
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H, border=4)
     qr.add_data(_qr_url(record, config.qr_base_url))
     qr.make(fit=True)
-    # qrcode wraps the PIL object in PilImage; ReportLab needs the underlying
-    # image object (or bytes/path), not qrcode's wrapper.
-    image = qr.make_image(fill_color="black", back_color="white").get_image()
-    canvas.drawImage(ImageReader(image), qr_x, qr_y, qr_size, qr_size, preserveAspectRatio=True, mask="auto")
-
+    matrix = qr.get_matrix()
+    step = qr_size / len(matrix)
+    modules = canvas.beginPath()
+    for row_index, row in enumerate(reversed(matrix)):
+        for column_index, dark in enumerate(row):
+            if dark:
+                modules.rect(qr_x + column_index * step, qr_y + row_index * step, step, step)
     canvas.setFillColor(black)
+    canvas.drawPath(modules, fill=1, stroke=0)
+
     id_text = f"#{record.id}" if record.kind == "spool" else f"FILAMENT #{record.id}"
     _fit_text(canvas, id_text, margin, height - 8.5 * mm, available, 20 if not compact else 13, bold=True)
 
@@ -316,16 +316,8 @@ def _draw_page(canvas: Canvas, record: LabelRecord, config: DymoConfig, width_mm
     material = record.material or "Material not set"
     _fit_text(canvas, material, margin, height - 18.3 * mm, available, 7.5 if not compact else 6.5)
 
-    swatch_y = 2.4 * mm
-    swatch_h = 5.2 * mm
-    try:
-        fill = HexColor(record.color if record.color.startswith("#") else f"#{record.color}")
-    except ValueError:
-        fill = white
-    canvas.setFillColor(fill)
-    canvas.setStrokeColor(black)
-    canvas.setLineWidth(0.25 * mm)
-    canvas.roundRect(margin, swatch_y, available, swatch_h, 1.1 * mm, fill=1, stroke=1)
+    if record.metadata:
+        _fit_text(canvas, record.metadata, margin, height - 23 * mm, available, 7.5 if not compact else 6.5)
 
 
 def render_pdf(records: list[LabelRecord], config: DymoConfig) -> bytes:

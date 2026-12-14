@@ -53,7 +53,7 @@ def records(ids: list[int], kind: dymo.LabelKind = "spool") -> list[dymo.LabelRe
             vendor="Ångström Plast",
             name="Mörkröd — extra long filament name",
             material="PLA+",
-            color="A02030",
+            metadata="Purchased 2026-12-01",
         )
         for record_id in ids
     ]

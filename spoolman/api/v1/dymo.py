@@ -1,5 +1,6 @@
 """DYMO batch-print API."""
 
+import json
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,6 +11,7 @@ from spoolman import dymo
 from spoolman.database import filament as filament_db
 from spoolman.database import spool as spool_db
 from spoolman.database.database import get_db_session
+from spoolman.database.models import FilamentField, SpoolField
 from spoolman.exceptions import ItemNotFoundError
 
 router = APIRouter(prefix="/dymo", tags=["dymo"])
@@ -85,6 +87,16 @@ async def config() -> DymoConfigResponse:
     )
 
 
+def _extra_value(fields: list[SpoolField] | list[FilamentField], key: str) -> object:
+    for field in fields:
+        if field.key == key:
+            try:
+                return json.loads(field.value)
+            except ValueError:
+                return None
+    return None
+
+
 async def _resolve_records(
     request: DymoPrintRequest,
     ordered_ids: list[int],
@@ -93,22 +105,34 @@ async def _resolve_records(
     records: list[dymo.LabelRecord] = []
     try:
         for record_id in ordered_ids:
+            details: list[str] = []
             if request.kind == "spool":
                 spool = await spool_db.get_by_id(db, record_id)
                 item = spool.filament
-                vendor = item.vendor.name if item.vendor else ""
+                purchase_date = _extra_value(spool.extra, "purchase_date")
+                if isinstance(purchase_date, str) and purchase_date.strip():
+                    details.append(f"Purchased {purchase_date.strip()}")
+                elif spool.first_used:
+                    details.append(f"First used {spool.first_used.date().isoformat()}")
+                else:
+                    details.append(f"Added {spool.registered.date().isoformat()}")
             else:
                 item = await filament_db.get_by_id(db, record_id)
-                vendor = item.vendor.name if item.vendor else ""
-            color = (item.color_hex or "FFFFFF").split(",", 1)[0]
+            factor = _extra_value(item.extra, "translucency_factor")
+            if type(factor) in (int, float):
+                details.append(f"Translucency {factor:g}")
+            elif _extra_value(item.extra, "translucent") is True:
+                details.append("Translucent")
+            elif not details:
+                details.append(f"{item.diameter:g} mm")
             records.append(
                 dymo.LabelRecord(
                     id=record_id,
                     kind=request.kind,
-                    vendor=vendor,
+                    vendor=item.vendor.name if item.vendor else "",
                     name=item.name or "",
                     material=item.material or "",
-                    color=color,
+                    metadata=" · ".join(details),
                 )
             )
     except ItemNotFoundError as exc:

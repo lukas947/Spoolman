@@ -356,15 +356,41 @@
 		dymoError = '';
 	});
 
+	function dymoExtra(raw: string | undefined): unknown {
+		try {
+			return raw === undefined ? undefined : JSON.parse(raw);
+		} catch {
+			return undefined;
+		}
+	}
+
 	const dymoPreview = $derived.by(() => {
 		const binding = bindings[0];
 		const filament = binding?.filament;
+		const spool = kind === 'spool' ? binding?.spool : undefined;
 		const vendor = filament ? inventory.vendorById(filament.vendorId) : undefined;
+		const details: string[] = [];
+		const purchaseDate = dymoExtra(spool?.extra.purchase_date);
+		if (typeof purchaseDate === 'string' && purchaseDate.trim()) {
+			details.push(`Purchased ${purchaseDate.trim()}`);
+		} else if (spool?.firstUsed) {
+			details.push(`First used ${spool.firstUsed.slice(0, 10)}`);
+		} else if (spool?.registered) {
+			details.push(`Added ${spool.registered.slice(0, 10)}`);
+		}
+		const factor = dymoExtra(filament?.extra.translucency_factor);
+		if (typeof factor === 'number') {
+			details.push(`Translucency ${factor}`);
+		} else if (dymoExtra(filament?.extra.translucent) === true) {
+			details.push('Translucent');
+		} else if (details.length === 0 && filament?.diameter) {
+			details.push(`${filament.diameter} mm`);
+		}
 		return {
 			id: kind === 'filament' ? `FILAMENT #${filament?.id ?? ''}` : `#${binding?.spool?.id ?? ''}`,
 			title: [vendor?.name, filament?.name].filter(Boolean).join(' · '),
 			material: filament?.material ?? '',
-			color: filament?.colors[0] ?? '#ffffff'
+			metadata: details.join(' · ')
 		};
 	});
 
@@ -840,12 +866,17 @@
 			</div>
 			<div class="dymo-meta">{m['labels.dymoQueue']()}: {dymoConfig.queue_status}</div>
 			{#if bindings.length > 0}
-				<div class="dymo-preview" style:aspect-ratio={`${dymoConfig.width_mm} / ${dymoConfig.height_mm}`}>
+				<div
+					class="dymo-preview"
+					style:aspect-ratio={`${dymoConfig.width_mm} / ${dymoConfig.height_mm}`}
+					style:padding-left={`${((dymoConfig.preset === 'dymo-99010' ? 8 : 2.2) / dymoConfig.width_mm) * 100}%`}
+					style:padding-right={`${(2.2 / dymoConfig.width_mm) * 100}%`}
+				>
 					<div class="dymo-copy">
 						<strong>{dymoPreview.id}</strong>
 						<span>{dymoPreview.title}</span>
 						<small>{dymoPreview.material}</small>
-						<i style:background={dymoPreview.color}></i>
+						<small>{dymoPreview.metadata}</small>
 					</div>
 					<div class="dymo-qr" aria-hidden="true">QR</div>
 				</div>
@@ -937,16 +968,11 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	.dymo-copy i {
-		display: block;
-		height: 18%;
-		border: 1px solid #555;
-		border-radius: 3px;
-	}
 	.dymo-qr {
 		aspect-ratio: 1;
 		height: 100%;
-		max-width: 28%;
+		align-self: center;
+		max-width: 40%;
 		border: 6px solid white;
 		outline: 1px dashed #777;
 		display: grid;
