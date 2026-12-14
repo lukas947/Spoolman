@@ -96,6 +96,28 @@ def test_twenty_distinct_spools_render_as_twenty_ordered_pages(tmp_path: Path) -
     assert rendered.count(b"/MediaBox [ 0 0 79.37008 252.2835 ]") == 20
 
 
+def test_custom_40x30_uses_30mm_across_the_roll(tmp_path: Path) -> None:
+    current = replace(
+        config(tmp_path),
+        preset=dymo.CUSTOM_40X30_PRESET,
+        font_regular=Path("/usr/share/fonts/liberation/LiberationSans-Regular.ttf"),
+        font_bold=Path("/usr/share/fonts/liberation/LiberationSans-Bold.ttf"),
+    )
+    record = replace(
+        records([34])[0],
+        vendor="Bambu Lab",
+        name="Matte Mandarin Orange (11300)",
+        material="PLA",
+        material_type="Matte",
+        rgb="#F99963",
+        td="3.2",
+        purchase_date="2025-10-19",
+    )
+    rendered = dymo.render_pdf([record], current)
+    assert rendered.count(b"/MediaBox [ 0 0 85.03937 113.3858 ]") == 1
+    assert rendered.count(b"/Type /Page\n") == 1
+
+
 def test_qr_targets_use_verified_record_routes(tmp_path: Path) -> None:
     current = config(tmp_path)
     assert dymo._qr_url(records([7])[0], current.qr_base_url) == "http://spoolman.test:7912/spool/show/7"

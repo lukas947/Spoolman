@@ -31,7 +31,10 @@ logger = logging.getLogger(__name__)
 LabelKind = Literal["spool", "filament"]
 JobStatus = Literal["accepted", "failed", "uncertain"]
 
+CUSTOM_40X30_PRESET = "custom-40x30"
+
 PRESETS = {
+    CUSTOM_40X30_PRESET: {"width_mm": 40.0, "height_mm": 30.0, "description": "Custom 40 x 30 mm"},
     "dymo-99010": {"width_mm": 89.0, "height_mm": 28.0, "description": "DYMO 99010 / S0722370"},
     "dymo-11352": {"width_mm": 54.0, "height_mm": 25.0, "description": "DYMO 11352 (unvalidated)"},
 }
@@ -122,6 +125,10 @@ class LabelRecord:
     name: str
     material: str
     metadata: str = ""
+    material_type: str = ""
+    rgb: str = ""
+    td: str = ""
+    purchase_date: str = ""
 
 
 @dataclass
@@ -281,6 +288,21 @@ def _fit_text(
     canvas.drawString(x, y, text)
 
 
+def _draw_custom_40x30(canvas: Canvas, record: LabelRecord) -> None:
+    color = record.name.removeprefix(f"{record.material_type} ") if record.material_type else record.name
+    lines = (
+        record.vendor or "Unknown brand",
+        " · ".join(filter(None, (record.material, record.material_type))) or "Unknown material",
+        color or "Unknown color",
+        f"RGB {record.rgb or '—'}",
+        f"TD {record.td or '—'}",
+        f"Purchased {record.purchase_date or '—'}",
+    )
+    canvas.setFillColor(black)
+    for index, line in enumerate(lines):
+        _fit_text(canvas, line, 5 * mm, (24.5 - index * 3.8) * mm, 33 * mm, 9.5 if index == 0 else 8, bold=index == 0)
+
+
 def _draw_page(canvas: Canvas, record: LabelRecord, config: DymoConfig, width_mm: float, height_mm: float) -> None:
     width = width_mm * mm
     height = height_mm * mm
@@ -337,7 +359,10 @@ def render_pdf(records: list[LabelRecord], config: DymoConfig) -> bytes:
         canvas.saveState()
         canvas.translate(preset["height_mm"] * mm, 0)
         canvas.rotate(90)
-        _draw_page(canvas, record, config, preset["width_mm"], preset["height_mm"])
+        if config.preset == CUSTOM_40X30_PRESET:
+            _draw_custom_40x30(canvas, record)
+        else:
+            _draw_page(canvas, record, config, preset["width_mm"], preset["height_mm"])
         canvas.restoreState()
         canvas.showPage()
     canvas.save()

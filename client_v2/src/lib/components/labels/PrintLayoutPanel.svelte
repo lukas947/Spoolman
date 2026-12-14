@@ -386,11 +386,24 @@
 		} else if (details.length === 0 && filament?.diameter) {
 			details.push(`${filament.diameter} mm`);
 		}
+		const typeValue = dymoExtra(filament?.extra.material_type);
+		const type = typeof typeValue === 'string' ? typeValue : '';
+		const color = filament?.name ?? '';
+		const palette = dymoExtra(filament?.extra.source_palette);
+		const rgb = filament?.colors.join(', ') || (typeof palette === 'string' ? palette : '');
 		return {
 			id: kind === 'filament' ? `FILAMENT #${filament?.id ?? ''}` : `#${binding?.spool?.id ?? ''}`,
 			title: [vendor?.name, filament?.name].filter(Boolean).join(' · '),
 			material: filament?.material ?? '',
-			metadata: details.join(' · ')
+			metadata: details.join(' · '),
+			customLines: [
+				vendor?.name || 'Unknown brand',
+				[filament?.material, type].filter(Boolean).join(' · ') || 'Unknown material',
+				(type && color.startsWith(`${type} `) ? color.slice(type.length + 1) : color) || 'Unknown color',
+				`RGB ${rgb || '—'}`,
+				`TD ${typeof factor === 'number' ? factor : '—'}`,
+				`Purchased ${typeof purchaseDate === 'string' ? purchaseDate.trim() || '—' : '—'}`
+			]
 		};
 	});
 
@@ -866,20 +879,30 @@
 			</div>
 			<div class="dymo-meta">{m['labels.dymoQueue']()}: {dymoConfig.queue_status}</div>
 			{#if bindings.length > 0}
-				<div
-					class="dymo-preview"
-					style:aspect-ratio={`${dymoConfig.width_mm} / ${dymoConfig.height_mm}`}
-					style:padding-left={`${((dymoConfig.preset === 'dymo-99010' ? 8 : 2.2) / dymoConfig.width_mm) * 100}%`}
-					style:padding-right={`${(2.2 / dymoConfig.width_mm) * 100}%`}
-				>
-					<div class="dymo-copy">
-						<strong>{dymoPreview.id}</strong>
-						<span>{dymoPreview.title}</span>
-						<small>{dymoPreview.material}</small>
-						<small>{dymoPreview.metadata}</small>
+				{#if dymoConfig.preset === 'custom-40x30'}
+					<div class="dymo-preview dymo-custom">
+						<div class="dymo-copy">
+							{#each dymoPreview.customLines as line, index (index)}
+								{#if index === 0}<strong>{line}</strong>{:else}<span>{line}</span>{/if}
+							{/each}
+						</div>
 					</div>
-					<div class="dymo-qr" aria-hidden="true">QR</div>
-				</div>
+				{:else}
+					<div
+						class="dymo-preview"
+						style:aspect-ratio={`${dymoConfig.width_mm} / ${dymoConfig.height_mm}`}
+						style:padding-left={`${((dymoConfig.preset === 'dymo-99010' ? 8 : 2.2) / dymoConfig.width_mm) * 100}%`}
+						style:padding-right={`${(2.2 / dymoConfig.width_mm) * 100}%`}
+					>
+						<div class="dymo-copy">
+							<strong>{dymoPreview.id}</strong>
+							<span>{dymoPreview.title}</span>
+							<small>{dymoPreview.material}</small>
+							<small>{dymoPreview.metadata}</small>
+						</div>
+						<div class="dymo-qr" aria-hidden="true">QR</div>
+					</div>
+				{/if}
 				<div class="dymo-order">
 					<strong>{m['labels.dymoOrder']({ count: dymoIds.length })}</strong>
 					<ol>
@@ -949,6 +972,14 @@
 		padding: 2.5%;
 		box-sizing: border-box;
 		gap: 2%;
+	}
+	.dymo-custom {
+		width: min(100%, 240px);
+		aspect-ratio: 4 / 3;
+		padding: 12px 12px 12px 20px;
+	}
+	.dymo-custom strong {
+		font-size: 1.15rem;
 	}
 	.dymo-copy {
 		min-width: 0;

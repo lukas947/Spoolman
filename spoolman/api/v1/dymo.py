@@ -106,6 +106,7 @@ async def _resolve_records(
     try:
         for record_id in ordered_ids:
             details: list[str] = []
+            purchase_date = None
             if request.kind == "spool":
                 spool = await spool_db.get_by_id(db, record_id)
                 item = spool.filament
@@ -125,6 +126,12 @@ async def _resolve_records(
                 details.append("Translucent")
             elif not details:
                 details.append(f"{item.diameter:g} mm")
+            material_type = _extra_value(item.extra, "material_type")
+            palette = _extra_value(item.extra, "source_palette")
+            colors = item.multi_color_hexes or item.color_hex
+            rgb = ", ".join(f"#{color.strip().lstrip('#')}" for color in colors.split(",")) if colors else ""
+            if not rgb and isinstance(palette, str):
+                rgb = palette
             records.append(
                 dymo.LabelRecord(
                     id=record_id,
@@ -133,6 +140,10 @@ async def _resolve_records(
                     name=item.name or "",
                     material=item.material or "",
                     metadata=" · ".join(details),
+                    material_type=material_type if isinstance(material_type, str) else "",
+                    rgb=rgb,
+                    td=f"{factor:g}" if type(factor) in (int, float) else "",
+                    purchase_date=purchase_date.strip() if isinstance(purchase_date, str) else "",
                 )
             )
     except ItemNotFoundError as exc:
