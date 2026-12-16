@@ -31,6 +31,14 @@ def fresh_process_lock(monkeypatch) -> None:
     monkeypatch.setattr(dymo, "_render_pdf_async", immediate_render)
 
 
+def font(filename: str) -> Path:
+    for folder in ("liberation", "truetype/liberation", "truetype/liberation2", "TTF"):
+        path = Path("/usr/share/fonts") / folder / filename
+        if path.is_file():
+            return path
+    raise FileNotFoundError(filename)
+
+
 def config(tmp_path: Path) -> dymo.DymoConfig:
     return dymo.DymoConfig(
         printer_uri="ipp://cups:631/printers/DYMO_400_99010",
@@ -75,8 +83,8 @@ def test_real_pdf_render_handles_qr_and_swedish_text(tmp_path: Path) -> None:
         records([7]),
         replace(
             config(tmp_path),
-            font_regular=Path("/usr/share/fonts/liberation/LiberationSans-Regular.ttf"),
-            font_bold=Path("/usr/share/fonts/liberation/LiberationSans-Bold.ttf"),
+            font_regular=font("LiberationSans-Regular.ttf"),
+            font_bold=font("LiberationSans-Bold.ttf"),
         ),
     )
     assert rendered.startswith(b"%PDF-")
@@ -88,8 +96,8 @@ def test_twenty_distinct_spools_render_as_twenty_ordered_pages(tmp_path: Path) -
         records(list(range(101, 121))),
         replace(
             config(tmp_path),
-            font_regular=Path("/usr/share/fonts/liberation/LiberationSans-Regular.ttf"),
-            font_bold=Path("/usr/share/fonts/liberation/LiberationSans-Bold.ttf"),
+            font_regular=font("LiberationSans-Regular.ttf"),
+            font_bold=font("LiberationSans-Bold.ttf"),
         ),
     )
     assert rendered.count(b"/Type /Page\n") == 20
@@ -100,8 +108,8 @@ def test_custom_40x30_uses_30mm_across_the_roll(tmp_path: Path) -> None:
     current = replace(
         config(tmp_path),
         preset=dymo.CUSTOM_40X30_PRESET,
-        font_regular=Path("/usr/share/fonts/liberation/LiberationSans-Regular.ttf"),
-        font_bold=Path("/usr/share/fonts/liberation/LiberationSans-Bold.ttf"),
+        font_regular=font("LiberationSans-Regular.ttf"),
+        font_bold=font("LiberationSans-Bold.ttf"),
     )
     record = replace(
         records([34])[0],
@@ -129,8 +137,8 @@ def test_qr_targets_use_verified_record_routes(tmp_path: Path) -> None:
 def test_long_swedish_text_is_ellipsized_inside_available_width(tmp_path: Path) -> None:
     current = replace(
         config(tmp_path),
-        font_regular=Path("/usr/share/fonts/liberation/LiberationSans-Regular.ttf"),
-        font_bold=Path("/usr/share/fonts/liberation/LiberationSans-Bold.ttf"),
+        font_regular=font("LiberationSans-Regular.ttf"),
+        font_bold=font("LiberationSans-Bold.ttf"),
     )
     dymo._register_fonts(current)
 
@@ -415,3 +423,41 @@ def test_api_rejects_invalid_selection_before_submission(monkeypatch, tmp_path: 
 
     assert response.status_code == 422
     submit_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_swatch_temperatures_are_opt_in(monkeypatch) -> None:
+    item = dymo_api.filament_db.models.Filament(
+        id=4, name="Blå", material="PLA", diameter=1.75, settings_extruder_temp=215, settings_bed_temp=60
+    )
+    monkeypatch.setattr(dymo_api.filament_db, "get_by_id", AsyncMock(return_value=item))
+    request = dymo_api.DymoPrintRequest(kind="filament", ids=[4], request_token="preview")  # noqa: S106
+    [plain] = await dymo_api._resolve_records(request, [4], AsyncMock())
+    request.include_temperatures = True
+    [detailed] = await dymo_api._resolve_records(request, [4], AsyncMock())
+    assert plain.nozzle_temp is None
+    assert plain.bed_temp is None
+    assert detailed == replace(plain, nozzle_temp=215, bed_temp=60)
+
+
+def test_filament_swatch_batch(monkeypatch, tmp_path: Path) -> None:
+    current = replace(
+        config(tmp_path),
+        preset=dymo.CUSTOM_40X30_PRESET,
+        media="Custom.30x40mm",
+        font_regular=font("LiberationSans-Regular.ttf"),
+        font_bold=font("LiberationSans-Bold.ttf"),
+    )
+    urls = []
+    draw = dymo._draw_qr
+
+    def capture(canvas, url, *args) -> None:
+        urls.append(url)
+        draw(canvas, url, *args)
+
+    monkeypatch.setattr(dymo, "_draw_qr", capture)
+    batch = records(dymo.deduplicate_ids([8, 2, 8, 4]), "filament")
+    batch[0] = replace(batch[0], nozzle_temp=215, bed_temp=60, rgb="#0022FF")
+    rendered = dymo.render_pdf(batch, current)
+    assert rendered.count(b"/MediaBox [ 0 0 85.03937 113.3858 ]") == len(batch)
+    assert urls == [f"{current.qr_base_url}/filament/show/{i}" for i in (8, 2, 4)]

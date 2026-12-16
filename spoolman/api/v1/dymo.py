@@ -21,6 +21,7 @@ class DymoPrintRequest(BaseModel):
     """A complete ordered batch; data is intentionally resolved again on the server."""
 
     kind: Literal["spool", "filament"]
+    include_temperatures: bool = False
     ids: list[int] = Field(min_length=1)
     request_token: str = Field(min_length=1, max_length=128)
     reprint_of: str | None = Field(default=None, min_length=1, max_length=128)
@@ -142,6 +143,8 @@ async def _resolve_records(
                     metadata=" · ".join(details),
                     material_type=material_type if isinstance(material_type, str) else "",
                     rgb=rgb,
+                    nozzle_temp=item.settings_extruder_temp if request.include_temperatures else None,
+                    bed_temp=item.settings_bed_temp if request.include_temperatures else None,
                     td=f"{factor:g}" if type(factor) in (int, float) else "",
                     purchase_date=purchase_date.strip() if isinstance(purchase_date, str) else "",
                 )

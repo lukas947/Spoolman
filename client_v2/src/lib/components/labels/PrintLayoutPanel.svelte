@@ -1,4 +1,5 @@
 <script lang="ts">
+	import QRCode from 'qrcode';
 	import { untrack } from 'svelte';
 	import Button from '$components/Button.svelte';
 	import Pagination from '$components/Pagination.svelte';
@@ -345,6 +346,20 @@
 			.map((binding) => Number(kind === 'filament' ? binding.filament?.id : binding.spool?.id))
 			.filter((id) => Number.isInteger(id) && id > 0)
 	);
+	let includeTemperatures = $state(false);
+	const swatch = $derived(kind === 'filament' && dymoConfig?.preset === 'custom-40x30');
+	const swatchQr = $derived.by(() => {
+		if (!swatch || !dymoConfig?.qr_base_url || !previewId) return null;
+		const url = `${dymoConfig.qr_base_url}/filament/show/${previewId}`;
+		const { modules } = QRCode.create(url, { errorCorrectionLevel: 'H' });
+		let path = '';
+		for (let y = 0; y < modules.size; y++) {
+			for (let x = 0; x < modules.size; x++) {
+				if (modules.get(y, x)) path += `M${x + 4} ${y + 4}h1v1h-1z`;
+			}
+		}
+		return { url, path, size: modules.size + 8 };
+	});
 	const dymoSignature = $derived(`${kind}:${dymoIds.join(',')}`);
 	let previousDymoSignature = $state('');
 	$effect(() => {
@@ -389,6 +404,7 @@
 		const typeValue = dymoExtra(filament?.extra.material_type);
 		const type = typeof typeValue === 'string' ? typeValue : '';
 		const color = filament?.name ?? '';
+		const colorName = type && color.startsWith(`${type} `) ? color.slice(type.length + 1) : color;
 		const palette = dymoExtra(filament?.extra.source_palette);
 		const rgb = filament?.colors.join(', ') || (typeof palette === 'string' ? palette : '');
 		return {
@@ -396,6 +412,13 @@
 			title: [vendor?.name, filament?.name].filter(Boolean).join(' · '),
 			material: filament?.material ?? '',
 			metadata: details.join(' · '),
+			swatchDetails: [
+				colorName && rgb,
+				includeTemperatures && filament?.nozzleTemp && `Nozzle ${filament.nozzleTemp} °C`,
+				includeTemperatures && filament?.bedTemp && `Bed ${filament.bedTemp} °C`,
+				`#${filament?.id}`
+			].filter(Boolean),
+			swatchColor: colorName || rgb || 'Unknown color',
 			customLines: [
 				vendor?.name || 'Unknown brand',
 				[filament?.material, type].filter(Boolean).join(' · ') || 'Unknown material',
@@ -444,7 +467,13 @@
 		dymoSending = true;
 		dymoError = '';
 		try {
-			dymoResult = await sendDymoBatch(kind, dymoIds, dymoToken, dymoReprintOf);
+			dymoResult = await sendDymoBatch(
+				kind,
+				dymoIds,
+				dymoToken,
+				dymoReprintOf,
+				swatch && includeTemperatures
+			);
 			dymoReprintOf = null;
 			if (dymoResult.status === 'accepted') {
 				toasts.success(m['labels.dymoAccepted']({ count: dymoResult.count }));
@@ -879,7 +908,31 @@
 			</div>
 			<div class="dymo-meta">{m['labels.dymoQueue']()}: {dymoConfig.queue_status}</div>
 			{#if bindings.length > 0}
-				{#if dymoConfig.preset === 'custom-40x30'}
+				{#if swatch}
+					<label>
+						<input
+							type="checkbox"
+							bind:checked={includeTemperatures}
+							disabled={dymoSending || (!!dymoToken && !dymoResult)}
+						/>
+						Include saved nozzle and bed temperatures
+					</label>
+					<div class="dymo-swatch">
+						<strong>{dymoPreview.customLines[0]}</strong>
+						<strong>{dymoPreview.swatchColor}</strong>
+						<div class="dymo-copy">
+							<b>{dymoPreview.customLines[1]}</b>
+							{#each dymoPreview.swatchDetails as detail, index (index)}
+								<span>{detail}</span>
+							{/each}
+						</div>
+						{#if swatchQr}
+							<svg role="img" aria-label={swatchQr.url} viewBox={`0 0 ${swatchQr.size} ${swatchQr.size}`}>
+								<path d={swatchQr.path} fill="black" />
+							</svg>
+						{/if}
+					</div>
+				{:else if dymoConfig.preset === 'custom-40x30'}
 					<div class="dymo-preview dymo-custom">
 						<div class="dymo-copy">
 							{#each dymoPreview.customLines as line, index (index)}
@@ -972,6 +1025,40 @@
 		padding: 2.5%;
 		box-sizing: border-box;
 		gap: 2%;
+	}
+	.dymo-swatch {
+		display: grid;
+		width: min(100%, 260px);
+		aspect-ratio: 4 / 3;
+		grid-template-columns: 12.5% 42.5% 40% 5%;
+		grid-template-rows: 9% 15% 13% 53% 10%;
+		background: white;
+		color: black;
+		font-size: 13px;
+		overflow: hidden;
+	}
+	.dymo-swatch strong {
+		grid-column: 2 / 4;
+		font-size: 17px;
+	}
+	.dymo-swatch strong:first-child {
+		grid-row: 2;
+	}
+	.dymo-swatch strong:nth-child(2) {
+		grid-row: 3;
+	}
+	.dymo-swatch strong,
+	.dymo-swatch b {
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.dymo-swatch .dymo-copy {
+		grid-area: 4 / 2;
+	}
+	.dymo-swatch svg {
+		grid-area: 4 / 3;
+		width: 100%;
 	}
 	.dymo-custom {
 		width: min(100%, 240px);

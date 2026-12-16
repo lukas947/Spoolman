@@ -69,8 +69,9 @@ describe('DYMO API', () => {
 		);
 		vi.stubGlobal('fetch', fetchMock);
 
-		await sendDymoBatch('filament', [2], 'new-token', 'old-token');
+		await sendDymoBatch('filament', [2], 'new-token', 'old-token', true);
 		const request = fetchMock.mock.calls[0][1] as RequestInit;
+		expect(JSON.parse(String(request.body)).include_temperatures).toBe(true);
 		expect(JSON.parse(String(request.body)).reprint_of).toBe('old-token');
 	});
 });

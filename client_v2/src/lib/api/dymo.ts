@@ -47,12 +47,14 @@ export function sendDymoBatch(
 	kind: 'spool' | 'filament',
 	ids: number[],
 	requestToken: string,
-	reprintOf: string | null = null
+	reprintOf: string | null = null,
+	includeTemperatures = false
 ): Promise<DymoPrintResult> {
 	return postJson<DymoPrintResult>('/dymo/print', {
 		kind,
 		ids,
 		request_token: requestToken,
-		reprint_of: reprintOf
+		reprint_of: reprintOf,
+		...(includeTemperatures ? { include_temperatures: true } : {})
 	});
 }

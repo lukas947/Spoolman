@@ -129,6 +129,8 @@ class LabelRecord:
     rgb: str = ""
     td: str = ""
     purchase_date: str = ""
+    nozzle_temp: int | None = None
+    bed_temp: int | None = None
 
 
 @dataclass
@@ -288,6 +290,43 @@ def _fit_text(
     canvas.drawString(x, y, text)
 
 
+def _draw_qr(canvas: Canvas, url: str, qr_x: float, qr_y: float, qr_size: float) -> None:
+    # Draw square modules directly in the PDF, including the four-module quiet
+    # zone in the matrix dimensions. CUPS rasterizes the page once for the head.
+    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H, border=4)
+    qr.add_data(url)
+    qr.make(fit=True)
+    matrix = qr.get_matrix()
+    step = qr_size / len(matrix)
+    modules = canvas.beginPath()
+    for row_index, row in enumerate(reversed(matrix)):
+        for column_index, dark in enumerate(row):
+            if dark:
+                modules.rect(qr_x + column_index * step, qr_y + row_index * step, step, step)
+    canvas.setFillColor(black)
+    canvas.drawPath(modules, fill=1, stroke=0)
+
+
+def _draw_swatch(canvas: Canvas, record: LabelRecord, config: DymoConfig) -> None:
+    # Full-width headings above a 16 mm QR including its four-module quiet zone.
+    _draw_qr(canvas, _qr_url(record, config.qr_base_url), 22 * mm, 3 * mm, 16 * mm)
+    color = record.name.removeprefix(f"{record.material_type} ") if record.material_type else record.name
+    material = " · ".join(filter(None, (record.material, record.material_type)))
+    x = 5 * mm
+    _fit_text(canvas, record.vendor or "Unknown brand", x, 24.5 * mm, 33 * mm, 9, bold=True)
+    _fit_text(canvas, color or record.rgb or "Unknown color", x, 20 * mm, 33 * mm, 10, bold=True)
+    lines = [material or "Unknown material"]
+    if color and record.rgb:
+        lines.append(record.rgb)
+    if record.nozzle_temp:
+        lines.append(f"Nozzle {record.nozzle_temp} °C")
+    if record.bed_temp:
+        lines.append(f"Bed {record.bed_temp} °C")
+    lines.append(f"#{record.id}")
+    for index, line in enumerate(lines):
+        _fit_text(canvas, line, x, (16 - 3 * index) * mm, 17 * mm, 7.5 if index == 0 else 6.5, bold=index == 0)
+
+
 def _draw_custom_40x30(canvas: Canvas, record: LabelRecord) -> None:
     color = record.name.removeprefix(f"{record.material_type} ") if record.material_type else record.name
     lines = (
@@ -315,20 +354,7 @@ def _draw_page(canvas: Canvas, record: LabelRecord, config: DymoConfig, width_mm
     qr_y = (height - qr_size) / 2
     available = qr_x - 2 * mm - margin
 
-    # Draw square modules directly in the PDF, including the four-module quiet
-    # zone in the matrix dimensions. CUPS rasterizes the page once for the head.
-    qr = qrcode.QRCode(error_correction=qrcode.constants.ERROR_CORRECT_H, border=4)
-    qr.add_data(_qr_url(record, config.qr_base_url))
-    qr.make(fit=True)
-    matrix = qr.get_matrix()
-    step = qr_size / len(matrix)
-    modules = canvas.beginPath()
-    for row_index, row in enumerate(reversed(matrix)):
-        for column_index, dark in enumerate(row):
-            if dark:
-                modules.rect(qr_x + column_index * step, qr_y + row_index * step, step, step)
-    canvas.setFillColor(black)
-    canvas.drawPath(modules, fill=1, stroke=0)
+    _draw_qr(canvas, _qr_url(record, config.qr_base_url), qr_x, qr_y, qr_size)
 
     id_text = f"#{record.id}" if record.kind == "spool" else f"FILAMENT #{record.id}"
     _fit_text(canvas, id_text, margin, height - 8.5 * mm, available, 20 if not compact else 13, bold=True)
@@ -360,7 +386,10 @@ def render_pdf(records: list[LabelRecord], config: DymoConfig) -> bytes:
         canvas.translate(preset["height_mm"] * mm, 0)
         canvas.rotate(90)
         if config.preset == CUSTOM_40X30_PRESET:
-            _draw_custom_40x30(canvas, record)
+            if record.kind == "filament":
+                _draw_swatch(canvas, record, config)
+            else:
+                _draw_custom_40x30(canvas, record)
         else:
             _draw_page(canvas, record, config, preset["width_mm"], preset["height_mm"])
         canvas.restoreState()
